@@ -50,7 +50,7 @@ function resolveChartForInterpret(req: any, body: any): { ok: true; recId: strin
   if (divineId) {
     const rec = getDivination(divineId);
     if (rec) {
-      if (!canReadChart(req, rec.username)) return { ok: false, status: 403, error: 'FORBIDDEN', message: '无权解读该记录' };
+      if (!canReadChart(req, rec.username)) return { ok: false, status: 403, error: 'FORBIDDEN', message: '无权解读该记录：当前登录状态与记录所属账号不一致，请重新入馆（登录）后再试' };
       return { ok: true, recId: rec.id, resultRaw: rec.resultRaw, recProfile: rec.profile, artId, kind: MINGPAN_ARTS.includes(artId) ? 'mingpan' : 'zhanwen', owner: rec.username };
     }
     // 记录不存在 → 落到下方「重算」分支（若有 inputs 且有权限）
@@ -58,7 +58,7 @@ function resolveChartForInterpret(req: any, body: any): { ok: true; recId: strin
 
   // 无 token 时仅允许可信来源（与起占同一口径）
   if (!authed && !allowAnonymous(req)) {
-    return { ok: false, status: 401, error: 'AUTH_REQUIRED', message: '请先入馆（登录）后再解读（公网访问不开放匿名解读）' };
+    return { ok: false, status: 401, error: 'AUTH_REQUIRED', message: '请先入馆（登录）后再解读（公网访问不开放匿名解读；本机访问请刷新页面后重试）' };
   }
   const owner = authed || String(body?.username || '').trim();
   if (!owner) return { ok: false, status: 401, error: 'UNAUTHORIZED', message: '请先入馆（登录）再解读' };

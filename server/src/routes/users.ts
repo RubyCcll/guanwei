@@ -6,6 +6,7 @@ import {
   mergeProfile, addSample, removeSample, setRecords,
   newToken, tokenMatches, type UserRow,
 } from '../services/usersStore.js';
+import { isTrustedOrigin } from '../services/auth.js';
 
 function scryptAsync(pw: string, salt: Buffer, keylen: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -107,7 +108,7 @@ router.post('/register', async (req, res) => {
   if (existing) {
     if (existing.passHash) return res.status(400).json({ error: '此名号已有人用' });
     // 占位账号（自动建档、无密语）：升级须持有建档时发放的 claimToken，防任意抢占
-    if (!tokenMatches(existing, String(req.body.claimToken || ''))) {
+    if (!tokenMatches(existing, String(req.body.claimToken || ''), { trustedOrigin: isTrustedOrigin(req) })) {
       return res.status(409).json({ error: 'ACCOUNT_CLAIMED', message: '此名号已被自动建档占用，需持有建档凭据方可注册（或更换名号）' });
     }
     const passHash = await hashPassword(String(password));   // 异步哈希在事务外完成
@@ -158,7 +159,12 @@ function requireOwner(req: any, res: any, next: any): void {
   const token = String(req.headers['x-guanwei-token'] || '');
   const user = getUser(username);
   if (!user) return res.status(404).json({ error: '馆中无此人' });
-  if (!tokenMatches(user, token)) return res.status(401).json({ error: 'AUTH_REQUIRED', message: '请先入馆（登录）后再同步档案' });
+  if (!tokenMatches(user, token, { trustedOrigin: isTrustedOrigin(req) })) {
+    return res.status(401).json({
+      error: 'AUTH_REQUIRED',
+      message: user.passHash ? '登录状态已过期，请重新入馆（登录）后再同步档案' : '凭据不符：请在本机重新起占以获取新的建档凭据，或入馆（登录）',
+    });
+  }
   req._dbUser = user;
   next();
 }

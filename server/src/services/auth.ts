@@ -4,7 +4,7 @@
 //  - 三处路由各自实现 authedUsername，口径漂移：ai.ts 漏校验 tokenExpires（过期 token 在 AI 链路永久可用）
 //  - 旧记录可能没有 tokenExpires 字段（1.3.3 前签发）→ 原逻辑视作「永不过期」；
 //    这些 token 已随 npm 1.3.2 包公开泄漏，故一律按失效处理（用户重新登录即可获新 token）
-import { getUserByToken, type UserRow } from './usersStore.js';
+import { getUserByToken, tokenMatches, type UserRow } from './usersStore.js';
 
 export interface TokenUser { username: string; user: UserRow }
 
@@ -15,8 +15,11 @@ export function resolveTokenUser(req: any): TokenUser | null {
   try {
     const user = getUserByToken(tk);   // 存储：统一 SQLite（含恒时比较）
     if (!user) return null;
-    // 过期即失效；无 tokenExpires 的旧记录（含已泄漏 token）同样视为失效
-    if (!user.tokenExpires || Date.now() > user.tokenExpires) return null;
+    // 过期策略（2026-11-26 修）：
+    //   · 正式账号：过期即失效（重新登录换新）
+    //   · 占位账号：本机/内网来源下不过期——它没有登录入口，过期会让用户永久卡死；
+    //     公网/非可信来源仍按过期失效处理（保留 W38 加固）
+    if (!tokenMatches(user, tk, { trustedOrigin: isTrustedOrigin(req) })) return null;
     return { username: user.username, user };
   } catch { return null; }
 }

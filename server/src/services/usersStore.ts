@@ -50,12 +50,32 @@ export function newToken(): string {
   return crypto.randomBytes(32).toString('hex');
 }
 
-/** 恒时比较 token（含过期校验）：false = 无效 */
-export function tokenMatches(user: Pick<UserRow, 'token' | 'tokenExpires'> | null | undefined, token: string | undefined): boolean {
+/** 恒时比较 token（**不看到期**）：只判断是否同一枚凭据 */
+export function tokenIdentityMatches(user: Pick<UserRow, 'token'> | null | undefined, token: string | undefined): boolean {
   if (!user || !token || !user.token) return false;
-  if (user.tokenExpires && Date.now() > user.tokenExpires) return false;   // 过期即失效
   const a = Buffer.from(token), b = Buffer.from(user.token);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+/**
+ * 恒时比较 token（含过期校验）：false = 无效。
+ *
+ * 过期策略（2026-11-26 修）：
+ *   · 正式账号（有密语）→ 30 天滚动过期；过期即失效，用户重新登录即可换新
+ *   · 占位账号（无密语、自动建档）→ **不按时间过期**：这类账号没有任何登录入口，
+ *     一旦凭据过期，用户既无法重新登录，也无法再读取自己的档案/记录/解读，
+ *     会永久卡在 403/401（线上实况：凭据 11-13 过期 → 之后每次解读都失败）。
+ *     但 W38 的加固仍保留：来源非本机/内网时，过期凭据仍按失效处理（公网/局域网不可借旧凭据读取）。
+ */
+export function tokenMatches(
+  user: Pick<UserRow, 'token' | 'tokenExpires' | 'passHash'> | null | undefined,
+  token: string | undefined,
+  opts: { trustedOrigin?: boolean } = {},
+): boolean {
+  if (!tokenIdentityMatches(user, token)) return false;
+  if (!user!.tokenExpires || Date.now() <= user!.tokenExpires) return true;     // 未过期
+  if (!user!.passHash && opts.trustedOrigin) return true;                       // 占位账号 + 可信来源：不过期
+  return false;
 }
 
 // ─── 读 ───
@@ -78,8 +98,9 @@ export function getUserByToken(token: string): UserRow | null {
   const row = getDb().prepare(`SELECT ${COLS} FROM users WHERE token = ?`).get(token) as any;
   if (!row) return null;
   const user = rowToUser(row);
-  // 索引命中后再做一次恒时比较（防御性：避免长度差异等边信道）
-  return tokenMatches(user, token) ? user : null;
+  // 索引命中后再做一次恒时比较（防御性：避免长度差异等边信道）；
+  // 过期策略见 tokenMatches（占位账号在本机/内网来源下不过期，由调用方判定来源）
+  return tokenIdentityMatches(user, token) ? user : null;
 }
 
 // ─── 写 ───
